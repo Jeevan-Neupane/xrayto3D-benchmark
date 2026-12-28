@@ -47,6 +47,21 @@ np.set_printoptions(precision=2, suppress=True)
 torch.set_printoptions(precision=2, sci_mode=False)
 
 
+class StepSnapshot(pl.Callback):
+    """save the weights once at a given step. The learning rate is constant, so this equals
+    the result of a run that ends at that step"""
+
+    def __init__(self, step):
+        self.step = step
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        if trainer.global_step == self.step:
+            run_dir = Path(trainer.checkpoint_callback.dirpath).parent
+            trainer.save_checkpoint(
+                run_dir / f"checkpoints_step{self.step}" / "last.ckpt", weights_only=True
+            )
+
+
 def parse_training_arguments():
     """reads various options from commandline
 
@@ -88,6 +103,12 @@ def parse_training_arguments():
         default=None,
         type=str,
         help="ImageNet Swin-S checkpoint, only for SwinX2S-Base-IN22K",
+    )
+    parser.add_argument(
+        "--snapshot_step",
+        default=None,
+        type=int,
+        help="also save the weights at this step, in checkpoints_step<N>/last.ckpt",
     )
     parser.add_argument("--top_k_checkpoints", default=3, type=int)
 
@@ -278,6 +299,9 @@ if __name__ == "__main__":
         filename=CHECKPOINT_FILENAME,
         auto_insert_metric_name=False,
     )
+    callbacks = [checkpoint_callback]
+    if args.snapshot_step:
+        callbacks.append(StepSnapshot(args.snapshot_step))
     trainer = pl.Trainer(
         accelerator=args.accelerator,
         precision=args.precision,
@@ -287,7 +311,7 @@ if __name__ == "__main__":
         log_every_n_steps=1,
         auto_select_gpus=True,
         logger=[wandb_logger],
-        callbacks=[checkpoint_callback],
+        callbacks=callbacks,
         enable_progress_bar=True,
         enable_checkpointing=True,
         max_steps=args.steps,
