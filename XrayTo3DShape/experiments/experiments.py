@@ -22,6 +22,7 @@ from typing import Any, Optional, Tuple
 
 import torch
 from monai.metrics.meandice import compute_dice
+from torch.nn.functional import kl_div, log_softmax, softmax
 
 import wandb
 
@@ -60,6 +61,47 @@ class ParallelHeadsExperiment(BaseExperiment):
         ap_tensor, lat_tensor, seg_tensor = ap["ap"], lat["lat"], seg["seg"]
         batch_input = (ap_tensor, lat_tensor)
         return batch_input, seg_tensor
+
+
+class SwinX2SExperiment(ParallelHeadsExperiment):
+    """Swin-X2S predicts the volume once per view. Each prediction gets the benchmark loss
+    plus the KL divergence to the other view, averaged over the two views (official trainer.py)"""
+
+    @staticmethod
+    def cross_view_loss(logits, other_logits):
+        return kl_div(
+            log_softmax(logits, dim=1), softmax(other_logits, dim=1), reduction="mean"
+        )
+
+    def training_step(self, batch, batch_idx):
+        batch_input, output = self.get_input_output_from_batch(batch)
+        view_1, view_2 = self.model.forward_views(*batch_input)
+        logit_1, logit_2 = self.model.bone_logit(view_1), self.model.bone_logit(view_2)
+        supervised_loss = (
+            self.loss_function(logit_1, output) + self.loss_function(logit_2, output)
+        ) / 2
+        mutual_loss = (
+            self.cross_view_loss(view_1, view_2) + self.cross_view_loss(view_2, view_1)
+        ) / 2
+        loss = supervised_loss + mutual_loss
+        with torch.no_grad():
+            pred = post_transform(((logit_1 + logit_2) / 2).detach())
+            dice_metric = torch.mean(compute_dice(pred, output))
+
+        for name, value in (
+            ("train/loss", loss),
+            ("train/dice", dice_metric),
+            ("train/mutual_loss", mutual_loss),
+        ):
+            self.log(
+                name,
+                value.item(),
+                on_step=True,
+                on_epoch=True,
+                prog_bar=True,
+                batch_size=self.batch_size,
+            )
+        return loss
 
 
 class AutoencoderExperiment(BaseExperiment):

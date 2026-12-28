@@ -8,6 +8,7 @@ from .base_experiment import BaseExperiment
 from .experiments import (
     AutoencoderExperiment,
     ParallelHeadsExperiment,
+    SwinX2SExperiment,
     TLPredictorExperiment,
     VolumeAsInputExperiment,
 )
