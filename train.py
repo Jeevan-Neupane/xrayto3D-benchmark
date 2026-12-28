@@ -249,7 +249,7 @@ if __name__ == "__main__":
         tags=WANDB_TAGS,
     )
     wandb_logger.watch(model, log_graph=False)
-    MODEL_CONFIG = get_model_config(model_name, IMG_SIZE)
+    MODEL_CONFIG = get_model_config(model_name, IMG_SIZE, args.dropout)
     # save hyperparameters
     HYPERPARAMS = {
         "IMG_SIZE": IMG_SIZE,

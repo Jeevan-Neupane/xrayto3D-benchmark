@@ -11,6 +11,7 @@ dependencies:
   - pytorch=1.12
   - simpleitk=2.0 # get rid of ITK ERROR: ITK only supports orthonormal direction cosines.  No orthonormal definition found!
   - monai
+  - timm=0.9
   - torchvision
   - nibabel
   - itk
