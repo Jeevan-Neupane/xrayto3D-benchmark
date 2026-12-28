@@ -129,9 +129,9 @@ class MetricsLogger(BasePredictionWriter):
     ) -> None:
         super().__init__(write_interval)
         Path(output_dir).mkdir(exist_ok=True, parents=True)
-        self.filestream_writer = csv.writer(
-            open(Path(output_dir) / "metric-log.csv", "w")
-        )
+        # line buffered: each row reaches the disk as soon as it is written
+        self.log_file = open(Path(output_dir) / "metric-log.csv", "w", buffering=1)
+        self.filestream_writer = csv.writer(self.log_file)
         header = ["subject-id", "DSC", "ASD", "HD95", "NSD"]
         self.filestream_writer.writerow(header)
         # metric
@@ -147,6 +147,11 @@ class MetricsLogger(BasePredictionWriter):
             ),
             nsd_tolerance,
         )[0]
+
+    def on_predict_end(self, trainer: "pl.Trainer", pl_module: "pl.LightningModule") -> None:
+        """close the log file, otherwise buffered rows can be lost at exit"""
+        super().on_predict_end(trainer, pl_module)
+        self.log_file.close()
 
     def get_filename(self, prediction: Any):
         """this will be column name identifier for each row"""
