@@ -22,6 +22,7 @@ from typing import Any, Optional, Tuple
 
 import torch
 from monai.metrics.meandice import compute_dice
+from torch.nn.functional import kl_div, log_softmax, softmax
 
 import wandb
 
@@ -60,6 +61,65 @@ class ParallelHeadsExperiment(BaseExperiment):
         ap_tensor, lat_tensor, seg_tensor = ap["ap"], lat["lat"], seg["seg"]
         batch_input = (ap_tensor, lat_tensor)
         return batch_input, seg_tensor
+
+
+class SwinX2SExperiment(ParallelHeadsExperiment):
+    """Swin-X2S predicts the volume once per view. Each prediction gets the benchmark loss
+    plus the KL divergence to the other view, averaged over the two views (official trainer.py)"""
+
+    MAX_INVALID_LOSSES = 20  # in a row
+
+    def __init__(
+        self, model, optimizer=None, loss_function=None, batch_size=None, **kwargs: Any
+    ) -> None:
+        super().__init__(model, optimizer, loss_function, batch_size, **kwargs)
+        self.invalid_losses = 0
+
+    def stop_if_collapsed(self, loss):
+        """in 16-bit training a NaN loss only skips the update, so a collapsed run would
+        silently continue to the last step and still be evaluated"""
+        self.invalid_losses = 0 if torch.isfinite(loss) else self.invalid_losses + 1
+        if self.invalid_losses >= self.MAX_INVALID_LOSSES:
+            raise RuntimeError(
+                f"loss was NaN or infinite for {self.invalid_losses} steps in a row, stopped at step {self.global_step}"
+            )
+
+    @staticmethod
+    def cross_view_loss(logits, other_logits):
+        return kl_div(
+            log_softmax(logits, dim=1), softmax(other_logits, dim=1), reduction="mean"
+        )
+
+    def training_step(self, batch, batch_idx):
+        batch_input, output = self.get_input_output_from_batch(batch)
+        view_1, view_2 = self.model.forward_views(*batch_input)
+        logit_1, logit_2 = self.model.bone_logit(view_1), self.model.bone_logit(view_2)
+        supervised_loss = (
+            self.loss_function(logit_1, output) + self.loss_function(logit_2, output)
+        ) / 2
+        mutual_loss = (
+            self.cross_view_loss(view_1, view_2) + self.cross_view_loss(view_2, view_1)
+        ) / 2
+        loss = supervised_loss + mutual_loss
+        self.stop_if_collapsed(loss.detach())
+        with torch.no_grad():
+            pred = post_transform(((logit_1 + logit_2) / 2).detach())
+            dice_metric = torch.mean(compute_dice(pred, output))
+
+        for name, value in (
+            ("train/loss", loss),
+            ("train/dice", dice_metric),
+            ("train/mutual_loss", mutual_loss),
+        ):
+            self.log(
+                name,
+                value.item(),
+                on_step=True,
+                on_epoch=True,
+                prog_bar=True,
+                batch_size=self.batch_size,
+            )
+        return loss
 
 
 class AutoencoderExperiment(BaseExperiment):

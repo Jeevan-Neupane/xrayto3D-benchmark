@@ -27,6 +27,7 @@ from torch.utils.data.dataloader import DataLoader
 import wandb
 import XrayTo3DShape
 from XrayTo3DShape import (
+    PRETRAINED_VARIANTS,
     AutoencoderExperiment,
     BaseExperiment,
     CustomAutoEncoder,
@@ -44,6 +45,21 @@ from XrayTo3DShape import (
 
 np.set_printoptions(precision=2, suppress=True)
 torch.set_printoptions(precision=2, sci_mode=False)
+
+
+class StepSnapshot(pl.Callback):
+    """save the weights once at a given step. The learning rate is constant, so this equals
+    the result of a run that ends at that step"""
+
+    def __init__(self, step):
+        self.step = step
+
+    def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        if trainer.global_step == self.step:
+            run_dir = Path(trainer.checkpoint_callback.dirpath).parent
+            trainer.save_checkpoint(
+                run_dir / f"checkpoints_step{self.step}" / "last.ckpt", weights_only=True
+            )
 
 
 def parse_training_arguments():
@@ -82,6 +98,18 @@ def parse_training_arguments():
     parser.add_argument("--dropout", default=False, action="store_true")
     parser.add_argument("--load_autoencoder_from", default="", type=str)
     parser.add_argument('--load_model_from', default=None,type=str)
+    parser.add_argument(
+        "--pretrained_encoder",
+        default=None,
+        type=str,
+        help="ImageNet Swin-S checkpoint, only for SwinX2S-Base-IN22K",
+    )
+    parser.add_argument(
+        "--snapshot_step",
+        default=None,
+        type=int,
+        help="also save the weights at this step, in checkpoints_step<N>/last.ckpt",
+    )
     parser.add_argument("--top_k_checkpoints", default=3, type=int)
 
     parser.add_argument("--precision", default=32, type=int)
@@ -113,6 +141,10 @@ def update_args(args):
     #     orig_size * orig_res
     # ), f"({args.size},{args.res}) does not match ({orig_size},{orig_res})"
     args.experiment_name = model_experiment_dict[args.model_name]
+    if (args.model_name in PRETRAINED_VARIANTS) != bool(args.pretrained_encoder):
+        raise ValueError(
+            f"--pretrained_encoder is required for {PRETRAINED_VARIANTS} and not allowed for other models"
+        )
 
     args.precision = 16 if args.gpu == 0 else 32  # use bfloat16 on RTX 3090
 
@@ -164,6 +196,9 @@ if __name__ == "__main__":
     model = get_model(
         model_name=args.model_name, image_size=IMG_SIZE, dropout=args.dropout
     )
+    if args.pretrained_encoder:
+        count = model.load_imagenet_encoder(args.pretrained_encoder)
+        print(f"loaded {count} encoder tensors from {args.pretrained_encoder}")
     loss_function = get_loss(
         loss_name=LOSS_NAME,
         anatomy=ANATOMY,
@@ -212,7 +247,8 @@ if __name__ == "__main__":
         seg_meta_dict = experiment.get_segmentation_meta_dict(batch)
     batch_input, batch_output = experiment.get_input_output_from_batch(batch)
 
-    pred_logits = experiment.model(*batch_input)
+    with torch.no_grad():  # runs on the CPU, gradients would need too much memory
+        pred_logits = experiment.model(*batch_input)
     if experiment_name == AutoencoderExperiment.__name__:
         pred_logits, latent_vec = pred_logits
     if experiment_name == TLPredictorExperiment.__name__:
@@ -234,7 +270,7 @@ if __name__ == "__main__":
         tags=WANDB_TAGS,
     )
     wandb_logger.watch(model, log_graph=False)
-    MODEL_CONFIG = get_model_config(model_name, IMG_SIZE)
+    MODEL_CONFIG = get_model_config(model_name, IMG_SIZE, args.dropout)
     # save hyperparameters
     HYPERPARAMS = {
         "IMG_SIZE": IMG_SIZE,
@@ -263,6 +299,9 @@ if __name__ == "__main__":
         filename=CHECKPOINT_FILENAME,
         auto_insert_metric_name=False,
     )
+    callbacks = [checkpoint_callback]
+    if args.snapshot_step:
+        callbacks.append(StepSnapshot(args.snapshot_step))
     trainer = pl.Trainer(
         accelerator=args.accelerator,
         precision=args.precision,
@@ -272,7 +311,7 @@ if __name__ == "__main__":
         log_every_n_steps=1,
         auto_select_gpus=True,
         logger=[wandb_logger],
-        callbacks=[checkpoint_callback],
+        callbacks=callbacks,
         enable_progress_bar=True,
         enable_checkpointing=True,
         max_steps=args.steps,

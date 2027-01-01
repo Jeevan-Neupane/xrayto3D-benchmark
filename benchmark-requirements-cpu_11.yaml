@@ -6,6 +6,7 @@ dependencies:
   - python=3.8
   - numpy
   - monai=1.1.0
+  - timm=0.9
   - torchvision
   - nibabel
   - itk

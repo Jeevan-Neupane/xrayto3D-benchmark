@@ -12,6 +12,7 @@ from .autoencoder import AutoEncoder1DEmbed, Encoder1DEmbed
 from .autoencoder_v2 import CustomAutoEncoder, TLPredictor
 from .get_model import get_model, get_model_config
 from .onedconcat import OneDConcat, OneDConcatModel
+from .swin_x2s_biplanar import PRETRAINED_VARIANTS, SWINX2S_VARIANTS, BiplanarSwinX2S
 from .twodpermuteconcat import TwoDPermuteConcat, TwoDPermuteConcatModel
 from .twodpermuteconcatmultiscale import MultiScale2DPermuteConcat
 from .arch_utils import calculate_1d_vec_channels

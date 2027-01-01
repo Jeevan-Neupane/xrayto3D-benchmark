@@ -17,6 +17,7 @@ from monai.networks.nets.swin_unetr import SwinUNETR
 from monai.transforms.compose import Compose
 
 from .architectures import (
+    SWINX2S_VARIANTS,
     CustomAutoEncoder,
     MultiScale2DPermuteConcat,
     OneDConcat,
@@ -26,6 +27,7 @@ from .architectures import (
 from .experiments import (
     AutoencoderExperiment,
     ParallelHeadsExperiment,
+    SwinX2SExperiment,
     TLPredictorExperiment,
     VolumeAsInputExperiment,
 )
@@ -69,6 +71,7 @@ model_experiment_dict = {
     TwoDPermuteConcat.__name__: ParallelHeadsExperiment.__name__,
     OneDConcat.__name__: ParallelHeadsExperiment.__name__,
     MultiScale2DPermuteConcat.__name__: ParallelHeadsExperiment.__name__,
+    **{name: SwinX2SExperiment.__name__ for name in SWINX2S_VARIANTS},
 }
 
 
@@ -90,7 +93,10 @@ def get_transform_from_model_name(
         Dict[str, Compose]: Callable Transform
     """
     experiment_name = model_experiment_dict[model_name]
-    if experiment_name == ParallelHeadsExperiment.__name__:
+    if experiment_name in (
+        ParallelHeadsExperiment.__name__,
+        SwinX2SExperiment.__name__,
+    ):
         callable_transform = get_nonkasten_transforms(
             size=image_size, resolution=resolution
         )

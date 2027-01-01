@@ -16,6 +16,11 @@ from torch import nn
 
 from .autoencoder_v2 import CustomAutoEncoder, TLPredictor
 from .onedconcat import OneDConcat
+from .swin_x2s_biplanar import (
+    SWINX2S_VARIANTS,
+    BiplanarSwinX2S,
+    get_swinx2s_config,
+)
 from .twodpermuteconcat import TwoDPermuteConcat
 from .twodpermuteconcatmultiscale import MultiScale2DPermuteConcat
 from ..architectures import name2arch
@@ -24,6 +29,8 @@ from ..architectures import name2arch
 # register off-the-shelf models
 for model in [Unet,UNETR,SwinUNETR,AttentionUnet]:
     name2arch[model.__name__] = model
+for model_variant in SWINX2S_VARIANTS:
+    name2arch[model_variant] = BiplanarSwinX2S
 
 def get_model(model_name, image_size, dropout=False) -> nn.Module:
     """return encoder-decoder model"""
@@ -84,6 +91,8 @@ def get_model_config(model_name, image_size, dropout=False):
         return get_autoencoder_config(image_size, dropout)
     elif model_name == TLPredictor.__name__:
         return get_tlpredictor_config(image_size, dropout)
+    elif model_name in SWINX2S_VARIANTS:
+        return get_swinx2s_config(model_name, image_size, dropout)
     else:
         raise ValueError(f"invalid model name {model_name}")
 
